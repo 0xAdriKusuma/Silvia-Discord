@@ -1,0 +1,28 @@
+# Secrets
+.env
+**/.env
+!.env.example
+!**/.env.example
+
+# Reference voice audio & generated test outputs
+tts-server/voices/ref.wav
+tts-server/voices/*.wav
+test_*.wav
+output*.wav
+
+# Python
+tts-server/.venv/
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+
+# Node.js
+bot/node_modules/
+node_modules/
+npm-debug.log*
+
+# OS / Editor
+.DS_Store
+Thumbs.db
+
