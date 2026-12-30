@@ -47,6 +47,30 @@ function delay(ms) {
 	return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+export function downsample48kStereoTo16kMono(pcmBuffer) {
+	// Input: 48 kHz, 2 channels, 16-bit signed LE PCM (4 bytes/frame, 3 frames = 1 output sample)
+	const inputFrameBytes = 4;
+	const factor = 3; // 48000 / 16000
+	const totalFrames = Math.floor(pcmBuffer.length / inputFrameBytes);
+	const outSamples = Math.floor(totalFrames / factor);
+	const out = Buffer.allocUnsafe(outSamples * 2);
+
+	for (let i = 0; i < outSamples; i++) {
+		const baseOffset = i * factor * inputFrameBytes;
+		let sum = 0;
+		for (let j = 0; j < factor; j++) {
+			const off = baseOffset + j * inputFrameBytes;
+			const left = pcmBuffer.readInt16LE(off);
+			const right = pcmBuffer.readInt16LE(off + 2);
+			sum += (left + right) * 0.5;
+		}
+		const avg = Math.max(-32768, Math.min(32767, Math.round(sum / factor)));
+		out.writeInt16LE(avg, i * 2);
+	}
+
+	return out;
+}
+
 export function wrapPcmAsWav(
 	pcmBuffer,
 	{ sampleRate = 48_000, channels = 2, bitDepth = 16 } = {},
@@ -82,7 +106,12 @@ export function createSttClient({ apiKey, timeoutMs = 20_000, maxRetries = 2 }) 
 				throw new Error('GROQ_API_KEY is not set in bot/.env.');
 			}
 
-			const wavBuffer = wrapPcmAsWav(pcmBuffer);
+			const mono16k = downsample48kStereoTo16kMono(pcmBuffer);
+			const wavBuffer = wrapPcmAsWav(mono16k, {
+				sampleRate: 16_000,
+				channels: 1,
+				bitDepth: 16,
+			});
 			const startedAt = performance.now();
 			let lastErr;
 

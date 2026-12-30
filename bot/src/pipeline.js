@@ -3,6 +3,7 @@ export function createConversationPipeline({
 	llm,
 	tts,
 	player,
+	getContext = null,
 	label = 'voice',
 	maxHistory = 10,
 }) {
@@ -51,6 +52,8 @@ export function createConversationPipeline({
 
 				// 2. LLM streaming -> TTS queue (strictly ordered per sentence)
 				const messages = [...history, { role: 'user', content: transcript }];
+				const extraSystemContext =
+					typeof getContext === 'function' ? getContext({ userId }) : '';
 				const llmStartedAt = performance.now();
 				let ttsChain = Promise.resolve();
 				const playbackPromises = [];
@@ -58,6 +61,7 @@ export function createConversationPipeline({
 
 				const llmResult = await llm.streamReply({
 					messages,
+					extraSystemContext,
 					onSentence: (sentence, idx) => {
 						if (destroyed) return;
 						const llmSentenceMs = Math.round(performance.now() - llmStartedAt);
@@ -78,7 +82,7 @@ export function createConversationPipeline({
 										firstAudioLogged = true;
 										const totalMs = Math.round(performance.now() - endedAt);
 										console.log(
-											`[latency:${label}] First audio in ${totalMs}ms (stt=${sttMs}ms, llm_s1=${llmSentenceMs}ms, tts_s1=${ttsMs}ms) | target <3000ms`,
+											`[latency:${label}] First audio in ${totalMs}ms after silence (stt=${sttMs}ms, llm_s1=${llmSentenceMs}ms, tts_s1=${ttsMs}ms) | target <3000ms`,
 										);
 									},
 								});

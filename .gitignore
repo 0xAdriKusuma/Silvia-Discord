@@ -1,8 +1,12 @@
-# Secrets
+# Secrets & private user profile
 .env
 **/.env
 !.env.example
 !**/.env.example
+bot/profile.json
+**/profile.json
+!profile.example.json
+!**/profile.example.json
 
 # Reference voice audio & generated test outputs
 tts-server/voices/ref.wav

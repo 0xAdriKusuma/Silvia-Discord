@@ -11,6 +11,7 @@ import {
 	joinVoiceChannel,
 } from '@discordjs/voice';
 import { loadConfig } from './config.js';
+import { createContextProvider } from './context.js';
 import { createLlmClient } from './ai/llm.js';
 import { createSttClient } from './ai/stt.js';
 import { createTtsClient } from './ai/tts.js';
@@ -19,19 +20,37 @@ import { attachVoiceListener } from './voice/listener.js';
 import { VoiceQueuePlayer } from './voice/player.js';
 
 const config = loadConfig();
+const contextProvider = createContextProvider({
+	defaultLocation: config.userLocation,
+	defaultTimezone: config.userTimezone,
+});
 const stt = createSttClient({ apiKey: config.groqApiKey });
-const llm = createLlmClient({ apiKey: config.groqApiKey });
+const llm = createLlmClient({
+	apiKey: config.groqApiKey,
+	model: config.llmModel,
+});
 const tts = createTtsClient({ ttsUrl: config.ttsUrl });
 
 const GREETING_TEXT =
-	"Hey Honey, it's really nice to hang out with you today, i know you're tired from workLet's have some fun";
+	"Hello Everyone!, I'm Silvia, I really excited to meet you all here";
 
 const client = new Client({
 	intents: [GatewayIntentBits.Guilds, GatewayIntentBits.GuildVoiceStates],
 });
 
-/** @type {Map<string, { connection: import('@discordjs/voice').VoiceConnection, player: VoiceQueuePlayer, pipeline: ReturnType<typeof createConversationPipeline>, listener: { detach: () => void }, channelId: string, allowedSpeakers: Set<string> }>} */
+/** @type {Map<string, { connection: import('@discordjs/voice').VoiceConnection, player: VoiceQueuePlayer, pipeline: ReturnType<typeof createConversationPipeline>, listener: { detach: () => void }, channelId: string, allowedSpeakers: Set<string>, speakerMeta: Map<string, { displayName: string, username: string }> }>} */
 const sessions = new Map();
+
+function recordSpeaker(session, interaction) {
+	const user = interaction.user;
+	const displayName =
+		interaction.member?.displayName || user.globalName || user.username;
+	session.allowedSpeakers.add(user.id);
+	session.speakerMeta.set(user.id, {
+		displayName,
+		username: user.username,
+	});
+}
 
 const commands = [
 	new SlashCommandBuilder()
@@ -105,11 +124,22 @@ async function handleJoin(interaction) {
 		connection.subscribe(player.player);
 
 		const allowedSpeakers = new Set();
+		const speakerMeta = new Map();
+		const channelName = voiceChannel.name;
 		const pipeline = createConversationPipeline({
 			stt,
 			llm,
 			tts,
 			player,
+			getContext: ({ userId }) => {
+				const meta = speakerMeta.get(userId);
+				return contextProvider.buildSystemContext({
+					userId,
+					displayName: meta?.displayName ?? '',
+					username: meta?.username ?? '',
+					channelName,
+				});
+			},
 			label: guildId,
 		});
 
@@ -120,12 +150,14 @@ async function handleJoin(interaction) {
 			listener: { detach: () => { } },
 			channelId: voiceChannel.id,
 			allowedSpeakers,
+			speakerMeta,
 		};
 
 		session.listener = attachVoiceListener({
 			receiver: connection.receiver,
 			allowedSpeakers,
 			label: guildId,
+			silenceMs: config.silenceMs,
 			shouldIgnore: () => session.player.isPlaying || session.pipeline.isBusy,
 			onUtterance: (utterance) => session.pipeline.handleUtterance(utterance),
 		});
@@ -149,7 +181,7 @@ async function handleJoin(interaction) {
 		});
 	}
 
-	session.allowedSpeakers.add(interaction.user.id);
+	recordSpeaker(session, interaction);
 
 	try {
 		await entersState(session.connection, VoiceConnectionStatus.Ready, 15_000);
@@ -161,7 +193,7 @@ async function handleJoin(interaction) {
 	}
 
 	console.log(
-		`[voice:${guildId}] Joined #${voiceChannel.name}. Consenting speakers: ${session.allowedSpeakers.size}`,
+		`[voice:${guildId}] Joined #${voiceChannel.name}. Consenting speakers: ${session.allowedSpeakers.size} | profile=${contextProvider.hasProfileFile() ? 'loaded' : 'none'} | tz=${contextProvider.getActiveTimezone()}`,
 	);
 
 	try {
@@ -199,7 +231,7 @@ async function handleIkut(interaction) {
 		return;
 	}
 
-	session.allowedSpeakers.add(interaction.user.id);
+	recordSpeaker(session, interaction);
 	console.log(
 		`[voice:${guildId}] User opted in (${interaction.user.id}). Total: ${session.allowedSpeakers.size}`,
 	);

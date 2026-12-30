@@ -1,0 +1,22 @@
+{
+  "ownerId": "",
+  "default": {
+    "name": "Your Name",
+    "nickname": "Your Nickname",
+    "location": "City, Country",
+    "timezone": "Asia/Makassar",
+    "bio": "Short description about you (e.g., student/developer, what you usually do).",
+    "interests": ["gaming", "coding", "music"],
+    "languages": ["Indonesian", "English"],
+    "notes": "Any preference for how Silvia should talk to you."
+  },
+  "users": {
+    "FRIEND_DISCORD_USER_ID": {
+      "name": "Friend Name",
+      "location": "City, Country",
+      "timezone": "Asia/Jakarta",
+      "bio": "Short note about this friend."
+    }
+  }
+}
+

@@ -1,4 +1,5 @@
 import asyncio
+import contextlib
 import io
 import logging
 import os
@@ -27,6 +28,23 @@ BASE_DIR = Path(__file__).resolve().parent
 REF_WAV_PATH = Path(os.getenv("REF_WAV_PATH", BASE_DIR / "voices" / "ref.wav"))
 DEVICE = "cuda" if torch.cuda.is_available() else "cpu"
 WARMUP_TEXT = "Hey, I'm ready to talk."
+
+
+def _resolve_autocast_dtype() -> Optional[torch.dtype]:
+    raw = os.getenv("TTS_AUTOCAST_DTYPE", "bf16").strip().lower()
+    if raw in ("none", "fp32", "float32", "off", "0", "false"):
+        return None
+    if not torch.cuda.is_available():
+        return None
+    if raw in ("bf16", "bfloat16"):
+        return torch.bfloat16 if torch.cuda.is_bf16_supported() else torch.float16
+    if raw in ("fp16", "float16", "half"):
+        return torch.float16
+    logger.warning("Unknown TTS_AUTOCAST_DTYPE=%r; disabling autocast.", raw)
+    return None
+
+
+AUTOCAST_DTYPE: Optional[torch.dtype] = _resolve_autocast_dtype()
 
 model: Optional[ChatterboxTurboTTS] = None
 gpu_lock = asyncio.Lock()
@@ -61,7 +79,12 @@ def _synthesize_wav(text: str, *, log_label: str = "TTS") -> tuple[bytes, dict]:
         torch.cuda.reset_peak_memory_stats(0)
 
     t0 = time.perf_counter()
-    with torch.no_grad():
+    amp_ctx = (
+        torch.autocast(device_type="cuda", dtype=AUTOCAST_DTYPE)
+        if AUTOCAST_DTYPE is not None and DEVICE == "cuda"
+        else contextlib.nullcontext()
+    )
+    with torch.inference_mode(), amp_ctx:
         wav = model.generate(text)
     if torch.cuda.is_available():
         torch.cuda.synchronize()
@@ -126,7 +149,15 @@ def _load_and_warmup() -> None:
             "ChatterboxTurboTTS.prepare_conditionals requires > 5.0 seconds."
         )
 
-    logger.info("Loading ChatterboxTurboTTS on %s ...", DEVICE)
+    torch.backends.cuda.matmul.allow_tf32 = True
+    torch.backends.cudnn.allow_tf32 = True
+    torch.backends.cudnn.benchmark = True
+
+    logger.info(
+        "Loading ChatterboxTurboTTS on %s (autocast=%s, tf32=True) ...",
+        DEVICE,
+        str(AUTOCAST_DTYPE).replace("torch.", "") if AUTOCAST_DTYPE else "none",
+    )
     t_load = time.perf_counter()
     loaded = ChatterboxTurboTTS.from_pretrained(device=DEVICE)
     logger.info("Model loaded in %.2fs (sr=%d)", time.perf_counter() - t_load, loaded.sr)
@@ -168,6 +199,7 @@ async def health():
         "status": "ok" if model_ready else "loading",
         "model_loaded": model_ready,
         "device": DEVICE,
+        "autocast": str(AUTOCAST_DTYPE).replace("torch.", "") if AUTOCAST_DTYPE else "none",
         "sample_rate": int(model.sr) if model is not None else None,
         "ref_wav_exists": REF_WAV_PATH.is_file(),
         "startup_error": startup_error,

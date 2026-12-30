@@ -1,8 +1,8 @@
 const GROQ_CHAT_URL = 'https://api.groq.com/openai/v1/chat/completions';
-const GROQ_LLM_MODEL = 'openai/gpt-oss-120b';
+const DEFAULT_GROQ_LLM_MODEL = 'openai/gpt-oss-120b';
 
 export const SYSTEM_PROMPT =
-	"You are Silvia, a friendly companion in a Discord voice channel. Speak casual, natural English with contractions. Answer in one or two short sentences. No emojis, lists, or markdown. You may use [laugh] or [chuckle], rarely. If you don't know something, say so.";
+	"You are Silvia, a friendly companion in a Discord voice channel. Speak casual, natural English with contractions. Answer in one or two short sentences, starting with a very brief first sentence. No emojis, lists, or markdown. You may use [laugh] or [chuckle], rarely. If you don't know something, say so.";
 
 const ABBREVIATIONS = new Set([
 	'mr',
@@ -74,10 +74,17 @@ function isSpeakable(text) {
 	return /[a-z0-9]/i.test(text);
 }
 
-export function createSentenceSplitter() {
+function countWords(text) {
+	const trimmed = text.trim();
+	return trimmed ? trimmed.split(/\s+/).length : 0;
+}
+
+export function createSentenceSplitter({ splitFirstClause = true, minFirstClauseWords = 5 } = {}) {
 	let buffer = '';
+	let emittedCount = 0;
 
 	const boundaryRegex = /([.!?]+)(["')\]”’]*)\s+/g;
+	const clauseRegex = /([,;—–]+)(["')\]”’]*)\s+/g;
 
 	function isAbbreviationAt(str, punctStart) {
 		const before = str.slice(0, punctStart);
@@ -106,6 +113,7 @@ export function createSentenceSplitter() {
 				const candidate = normalizeSentence(buffer.slice(lastCut, cutEnd));
 				if (candidate && isSpeakable(candidate)) {
 					sentences.push(candidate);
+					emittedCount++;
 				}
 				lastCut = cutEnd;
 			}
@@ -113,30 +121,68 @@ export function createSentenceSplitter() {
 			if (lastCut > 0) {
 				buffer = buffer.slice(lastCut);
 			}
+
+			// For the very first chunk only, allow splitting at a clause break once
+			// we have enough words so TTS can start earlier without waiting for a full sentence.
+			if (splitFirstClause && emittedCount === 0 && sentences.length === 0) {
+				clauseRegex.lastIndex = 0;
+				let clauseMatch;
+				while ((clauseMatch = clauseRegex.exec(buffer)) !== null) {
+					const cutEnd = clauseMatch.index + clauseMatch[0].length;
+					const candidate = normalizeSentence(buffer.slice(0, cutEnd));
+					if (candidate && isSpeakable(candidate) && countWords(candidate) >= minFirstClauseWords) {
+						sentences.push(candidate);
+						emittedCount++;
+						buffer = buffer.slice(cutEnd);
+						break;
+					}
+				}
+			}
+
 			return sentences;
 		},
 
 		flush() {
 			const candidate = normalizeSentence(buffer);
 			buffer = '';
-			return candidate && isSpeakable(candidate) ? candidate : null;
+			if (candidate && isSpeakable(candidate)) {
+				emittedCount++;
+				return candidate;
+			}
+			return null;
 		},
 	};
 }
 
-export function createLlmClient({ apiKey, timeoutMs = 25_000, maxRetries = 2 }) {
+export function createLlmClient({
+	apiKey,
+	model = DEFAULT_GROQ_LLM_MODEL,
+	maxTokens = 100,
+	timeoutMs = 25_000,
+	maxRetries = 2,
+}) {
+	const isReasoningModel = model.includes('gpt-oss');
+
 	return {
-		async streamReply({ messages, onSentence, signal } = {}) {
+		async streamReply({ messages, extraSystemContext = '', onSentence, signal } = {}) {
 			if (!apiKey) {
 				throw new Error('GROQ_API_KEY is not set in bot/.env.');
 			}
 
-			const payload = JSON.stringify({
-				model: GROQ_LLM_MODEL,
-				messages: [{ role: 'system', content: SYSTEM_PROMPT }, ...(messages ?? [])],
-				reasoning_effort: 'low',
+			const systemContent = extraSystemContext
+				? `${SYSTEM_PROMPT}\n\n${extraSystemContext}`
+				: SYSTEM_PROMPT;
+
+			const body = {
+				model,
+				messages: [{ role: 'system', content: systemContent }, ...(messages ?? [])],
+				max_tokens: maxTokens,
 				stream: true,
-			});
+			};
+			if (isReasoningModel) {
+				body.reasoning_effort = 'low';
+			}
+			const payload = JSON.stringify(body);
 
 			const startedAt = performance.now();
 			let res;

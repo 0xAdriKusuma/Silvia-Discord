@@ -20,6 +20,14 @@ export function loadConfig() {
 	const discordGuildId = process.env.DISCORD_GUILD_ID?.trim() || null;
 	const rawTtsUrl = process.env.TTS_URL?.trim() || 'http://127.0.0.1:8000';
 	const ttsUrl = rawTtsUrl.replace(/\/+$/, '');
+	const llmModel = process.env.GROQ_LLM_MODEL?.trim() || 'openai/gpt-oss-120b';
+	const parsedSilence = Number.parseInt(process.env.SILENCE_MS ?? '', 10);
+	const silenceMs =
+		Number.isFinite(parsedSilence) && parsedSilence >= 300 && parsedSilence <= 2000
+			? parsedSilence
+			: 600;
+	const userLocation = process.env.USER_LOCATION?.trim() || '';
+	const userTimezone = process.env.USER_TIMEZONE?.trim() || '';
 
 	const missing = [];
 	if (!discordToken) missing.push('DISCORD_TOKEN');
@@ -41,6 +49,10 @@ export function loadConfig() {
 		groqApiKey,
 		discordGuildId,
 		ttsUrl,
+		llmModel,
+		silenceMs,
+		userLocation,
+		userTimezone,
 	});
 }
 
